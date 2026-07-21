@@ -1,0 +1,134 @@
+# =============================================================================
+# WEDELIVERY PLATFORM - COMPLETE OPENSHIFT MANIFEST (openshift-all.yaml)
+# Deploy with: oc apply -f k8s/openshift-all.yaml
+# =============================================================================
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wedelivery
+  labels:
+    app: wedelivery
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wedelivery-config
+  namespace: wedelivery
+data:
+  HOST: "0.0.0.0"
+  PORT: "8000"
+  DB_PATH: "/app/data/delivery_platform.db"
+  APP_ENV: "production"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wedelivery-db-pvc
+  namespace: wedelivery
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wedelivery-api
+  namespace: wedelivery
+  labels:
+    app: wedelivery
+    component: api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: wedelivery
+      component: api
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: wedelivery
+        component: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        fsGroup: 1001
+      containers:
+        - name: wedelivery-app
+          image: wedelivery/api:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+              name: http
+          envFrom:
+            - configMapRef:
+                name: wedelivery-config
+          volumeMounts:
+            - name: db-storage
+              mountPath: /app/data
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /api/statuses
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /api/statuses
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: db-storage
+          persistentVolumeClaim:
+            claimName: wedelivery-db-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wedelivery-service
+  namespace: wedelivery
+  labels:
+    app: wedelivery
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8000
+      targetPort: 8000
+      protocol: TCP
+      name: http
+  selector:
+    app: wedelivery
+    component: api
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: wedelivery-route
+  namespace: wedelivery
+  labels:
+    app: wedelivery
+spec:
+  to:
+    kind: Service
+    name: wedelivery-service
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None
